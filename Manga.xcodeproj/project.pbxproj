@@ -43,6 +43,127 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>0000000000000000000000B1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/ReadingProgress.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>0000000000000000000000F1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/ReadingLayout.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>000000000000000000000041</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/Companion.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>000000000000000000000051</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/ReaderExtras.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>000000000000000000000081</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/NetworkLibrary.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>000000000000000000000071</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/Studio.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>000000000000000000000091</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/Gallery.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>0000000000000000000000E1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/SyncManifest.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>0000000000000000000001A1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/SendPanel.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>0000000000000000000000D1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/EPUBImport.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>0000000000000000000000C1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Reader/Library.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>000000000000000000000005</key>
 		<dict>
 			<key>isa</key>
@@ -74,6 +195,17 @@
 				<string>000000000000000000000001</string>
 				<string>000000000000000000000002</string>
 				<string>000000000000000000000003</string>
+				<string>0000000000000000000000B1</string>
+				<string>0000000000000000000000F1</string>
+				<string>000000000000000000000041</string>
+				<string>000000000000000000000051</string>
+				<string>000000000000000000000081</string>
+				<string>000000000000000000000071</string>
+				<string>000000000000000000000091</string>
+				<string>0000000000000000000000E1</string>
+				<string>0000000000000000000001A1</string>
+				<string>0000000000000000000000D1</string>
+				<string>0000000000000000000000C1</string>
 				<string>000000000000000000000006</string>
 				<string>000000000000000000000065</string>
 				<string>000000000000000000000067</string>
@@ -103,8 +235,10 @@
 				<string>YES</string>
 				<key>INFOPLIST_FILE</key>
 				<string>Reader/Info.plist</string>
+				<key>INFOPLIST_FILE[sdk=iphone*]</key>
+				<string>Reader/iOS-Info.plist</string>
 				<key>INFOPLIST_KEY_NSLocalNetworkUsageDescription</key>
-				<string>在 Mac 和 Apple TV 之间传输漫画文件夹</string>
+				<string>在 Mac 与 Apple TV、iPhone 或 iPad 之间同步漫画和阅读进度</string>
 				<key>MACOSX_DEPLOYMENT_TARGET</key>
 				<string>14.0</string>
 				<key>MARKETING_VERSION</key>
@@ -116,11 +250,23 @@
 				<key>SDKROOT</key>
 				<string>auto</string>
 				<key>SUPPORTED_PLATFORMS</key>
-				<string>macosx appletvos appletvsimulator</string>
+				<string>macosx appletvos appletvsimulator iphoneos iphonesimulator</string>
 				<key>SWIFT_OPTIMIZATION_LEVEL</key>
 				<string>-Onone</string>
 				<key>SWIFT_VERSION</key>
 				<string>5.0</string>
+				<key>IPHONEOS_DEPLOYMENT_TARGET</key>
+				<string>17.0</string>
+				<key>ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphone*]</key>
+				<string>iOSIcon</string>
+				<key>INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]</key>
+				<string>YES</string>
+				<key>INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]</key>
+				<string>YES</string>
+				<key>INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]</key>
+				<string>UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight</string>
+				<key>TARGETED_DEVICE_FAMILY[sdk=iphone*]</key>
+				<string>1,2</string>
 				<key>TARGETED_DEVICE_FAMILY</key>
 				<string>3</string>
 				<key>TVOS_DEPLOYMENT_TARGET</key>
@@ -151,8 +297,10 @@
 				<string>YES</string>
 				<key>INFOPLIST_FILE</key>
 				<string>Reader/Info.plist</string>
+				<key>INFOPLIST_FILE[sdk=iphone*]</key>
+				<string>Reader/iOS-Info.plist</string>
 				<key>INFOPLIST_KEY_NSLocalNetworkUsageDescription</key>
-				<string>在 Mac 和 Apple TV 之间传输漫画文件夹</string>
+				<string>在 Mac 与 Apple TV、iPhone 或 iPad 之间同步漫画和阅读进度</string>
 				<key>MACOSX_DEPLOYMENT_TARGET</key>
 				<string>14.0</string>
 				<key>MARKETING_VERSION</key>
@@ -164,11 +312,23 @@
 				<key>SDKROOT</key>
 				<string>auto</string>
 				<key>SUPPORTED_PLATFORMS</key>
-				<string>macosx appletvos appletvsimulator</string>
+				<string>macosx appletvos appletvsimulator iphoneos iphonesimulator</string>
 				<key>SWIFT_OPTIMIZATION_LEVEL</key>
 				<string>-O</string>
 				<key>SWIFT_VERSION</key>
 				<string>5.0</string>
+				<key>IPHONEOS_DEPLOYMENT_TARGET</key>
+				<string>17.0</string>
+				<key>ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphone*]</key>
+				<string>iOSIcon</string>
+				<key>INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]</key>
+				<string>YES</string>
+				<key>INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphone*]</key>
+				<string>YES</string>
+				<key>INFOPLIST_KEY_UISupportedInterfaceOrientations[sdk=iphone*]</key>
+				<string>UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight</string>
+				<key>TARGETED_DEVICE_FAMILY[sdk=iphone*]</key>
+				<string>1,2</string>
 				<key>TARGETED_DEVICE_FAMILY</key>
 				<string>3</string>
 				<key>TVOS_DEPLOYMENT_TARGET</key>
@@ -214,6 +374,83 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>0000000000000000000000B2</key>
+		<dict>
+			<key>fileRef</key>
+			<string>0000000000000000000000B1</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>0000000000000000000000F2</key>
+		<dict>
+			<key>fileRef</key>
+			<string>0000000000000000000000F1</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>000000000000000000000042</key>
+		<dict>
+			<key>fileRef</key>
+			<string>000000000000000000000041</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>000000000000000000000052</key>
+		<dict>
+			<key>fileRef</key>
+			<string>000000000000000000000051</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>000000000000000000000082</key>
+		<dict>
+			<key>fileRef</key>
+			<string>000000000000000000000081</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>000000000000000000000072</key>
+		<dict>
+			<key>fileRef</key>
+			<string>000000000000000000000071</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>000000000000000000000092</key>
+		<dict>
+			<key>fileRef</key>
+			<string>000000000000000000000091</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>0000000000000000000000E2</key>
+		<dict>
+			<key>fileRef</key>
+			<string>0000000000000000000000E1</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>0000000000000000000001A2</key>
+		<dict>
+			<key>fileRef</key>
+			<string>0000000000000000000001A1</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>0000000000000000000000D2</key>
+		<dict>
+			<key>fileRef</key>
+			<string>0000000000000000000000D1</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>0000000000000000000000C2</key>
+		<dict>
+			<key>fileRef</key>
+			<string>0000000000000000000000C1</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>00000000000000000000000E</key>
 		<dict>
 			<key>buildActionMask</key>
@@ -223,6 +460,17 @@
 				<string>00000000000000000000000B</string>
 				<string>00000000000000000000000C</string>
 				<string>00000000000000000000000D</string>
+				<string>0000000000000000000000B2</string>
+				<string>0000000000000000000000F2</string>
+				<string>000000000000000000000042</string>
+				<string>000000000000000000000052</string>
+				<string>000000000000000000000082</string>
+				<string>000000000000000000000072</string>
+				<string>000000000000000000000092</string>
+				<string>0000000000000000000000E2</string>
+				<string>0000000000000000000001A2</string>
+				<string>0000000000000000000000D2</string>
+				<string>0000000000000000000000C2</string>
 			</array>
 			<key>isa</key>
 			<string>PBXSourcesBuildPhase</string>

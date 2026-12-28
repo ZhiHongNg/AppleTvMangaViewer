@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
     <key>NSBonjourServices</key>
-    <array><string>_mangareader._tcp</string></array>
+    <array><string>_mangareader._tcp</string><string>_mangashelf._tcp</string><string>_mangapad._tcp</string></array>
 </dict>
 </plist>
