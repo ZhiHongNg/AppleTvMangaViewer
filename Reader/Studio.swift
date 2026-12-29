@@ -263,6 +263,7 @@ struct Studio: View {
     let roots:[URL]
     let categorize:(Set<URL>,String)->Void
     let read:(URL,PageMark?)->Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @AppStorage("tv.favorites") private var favorites = Data()
     @AppStorage("tv.pageMarks") private var marks = Data()
@@ -318,34 +319,55 @@ struct Studio: View {
         editing = false
         refresh += 1
     }
+    @State private var compact = false
+
+    private var filters: some View {
+        HStack {
+            Picker("阅读状态",selection:$status) {
+                ForEach(["全部","未读","阅读中","已读"],id:\.self) { Text($0) }
+            }.labelsHidden()
+            Picker("分类",selection:$genre) {
+                ForEach(["全部分类"] + Set(all.map(\.genre)).sorted(),id:\.self) { Text($0) }
+            }.labelsHidden()
+            Toggle("收藏",isOn:$onlyFavorites)
+            Menu("智能分类") {
+                ForEach(rules) { rule in
+                    Button(rule.name) { query = rule.query; status = rule.status; genre = rule.genre; onlyFavorites = false }
+                }
+                Menu("删除规则") {
+                    ForEach(rules) { rule in Button(rule.name) { shelves = (try? JSONEncoder().encode(rules.filter{$0.id != rule.id})) ?? shelves } }
+                }
+            }.fixedSize()
+        }
+    }
+
     var body: some View {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(alignment:.leading,spacing:12) {
             HStack {
-                Text("资源管理").font(.largeTitle.bold())
-                Text("\(results.count) 部 · " + ByteCountFormatter.string(fromByteCount:results.reduce(0){$0+sizes[$1.id,default:0]},countStyle:.file)).foregroundStyle(.secondary)
+                Text("资源管理").font(.title.bold())
                 Spacer()
-                Picker("",selection:$order) {
-                    ForEach(["最近添加","最近阅读","名称"],id:\.self){Text($0)}
-                }.frame(width:132)
-                Button(grid ? "列表" : "网格") { grid.toggle() }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack {
+                Text("\(results.count) 部 · " + ByteCountFormatter.string(fromByteCount:results.reduce(0){$0+sizes[$1.id,default:0]},countStyle:.file))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("排序",selection:$order) {
+                    ForEach(["最近添加","最近阅读","名称"],id:\.self) { Text($0) }
+                }.labelsHidden().fixedSize()
+                Button(grid ? "列表" : "网格") { grid.toggle() }
+            }
+            if compact {
                 TextField("搜索标题、作者、译名或汉化组",text:$query).textFieldStyle(.roundedBorder)
-                Picker("",selection:$status) { ForEach(["全部","未读","阅读中","已读"],id:\.self){Text($0)} }.frame(width:112)
-                Picker("",selection:$genre) { ForEach(["全部分类"]+Set(all.map(\.genre)).sorted(),id:\.self){Text($0)} }.frame(width:120)
-                Toggle("收藏",isOn:$onlyFavorites)
-                Menu("智能分类") {
-                    ForEach(rules) { rule in
-                        Button(rule.name) { query = rule.query; status = rule.status; genre = rule.genre; onlyFavorites = false }
-                    }
-                    Menu("删除规则") {
-                        ForEach(rules) { rule in Button(rule.name) { shelves = (try? JSONEncoder().encode(rules.filter{$0.id != rule.id})) ?? shelves } }
-                    }
-                }.frame(width:110)
+                filters
+            } else {
+                HStack {
+                    TextField("搜索标题、作者、译名或汉化组",text:$query).textFieldStyle(.roundedBorder)
+                    filters.fixedSize()
+                }
             }
             HStack {
-                TextField("把关键词、阅读状态和分类保存为规则",text:$shelfName).textFieldStyle(.roundedBorder)
+                TextField("智能分类名称",text:$shelfName).textFieldStyle(.roundedBorder)
                 Button("保存智能分类") {
                     shelves = (try? JSONEncoder().encode(rules+[SmartShelf(name:shelfName,query:query,status:status,genre:genre)])) ?? shelves
                     shelfName = ""
@@ -356,45 +378,77 @@ struct Studio: View {
                             Button(item.info.title + " · " + bookTitle(url) + " · 第\(mark.page+1)页") { dismiss(); read(url,mark) }
                         }
                     }
-                }.frame(width:116)
+                }.fixedSize()
             }
-            if grid {
-                ScrollView {
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:130))]) {
-                        ForEach(results) { book in
-                            Button {
-                                if !selection.insert(book.id).inserted { selection.remove(book.id) }
-                            } label: {
-                                Cover(folder:book.id).overlay { if selection.contains(book.id) { RoundedRectangle(cornerRadius:12).strokeBorder(.orange,lineWidth:4) } }
-                            }.buttonStyle(.plain)
+            ZStack {
+                if grid {
+                    ScrollView {
+                        LazyVGrid(columns:[GridItem(.adaptive(minimum:130))]) {
+                            ForEach(results) { book in
+                                Button {
+                                    if !selection.insert(book.id).inserted { selection.remove(book.id) }
+                                } label: {
+                                    Cover(folder:book.id).overlay { if selection.contains(book.id) { RoundedRectangle(cornerRadius:12).strokeBorder(.orange,lineWidth:4) } }
+                                }.buttonStyle(.plain)
+                                .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:selection.contains(book.id))
+                            }
                         }
                     }
-                }
-            } else {
-                Table(results,selection:$selection) {
-                    TableColumn("封面") { item in Cover(folder:item.id).frame(width:44,height:64) }.width(56)
-                    TableColumn("漫画名称") { item in
-                        VStack(alignment:.leading) {
-                            Text((saved.contains(item.key) ? "♥  " : "")+item.info.title).font(.headline)
-                            Text(item.credits.isEmpty ? item.genre : item.credits).foregroundStyle(.secondary)
-                        }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with:.offset(y:8)))
+                } else if compact {
+                    List(results,selection:$selection) { item in
+                        HStack {
+                            Cover(folder:item.id).frame(width:32,height:46)
+                            VStack(alignment:.leading) {
+                                Text(item.info.title).font(.headline).lineLimit(1)
+                                Text(item.status + " · \(item.completed) / \(item.trail.chapters.count) 话")
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if saved.contains(item.key) { Image(systemName:"heart.fill") }
+                        }.tag(item.id)
                     }
-                    TableColumn("阅读状态") { item in Text(item.status) }.width(84)
-                    TableColumn("已读 / 章节") { item in Text("\(item.completed) / \(item.trail.chapters.count)") }.width(90)
-                    TableColumn("占用空间") { item in Text(ByteCountFormatter.string(fromByteCount:sizes[item.id,default:0],countStyle:.file)) }.width(100)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with:.offset(y:8)))
+                } else {
+                    Table(results,selection:$selection) {
+                        TableColumn("封面") { item in Cover(folder:item.id).frame(width:44,height:64) }.width(56)
+                        TableColumn("漫画名称") { item in
+                            VStack(alignment:.leading) {
+                                Text((saved.contains(item.key) ? "♥  " : "")+item.info.title).font(.headline)
+                                Text(item.credits.isEmpty ? item.genre : item.credits).foregroundStyle(.secondary)
+                            }
+                        }
+                        TableColumn("阅读状态") { item in Text(item.status) }.width(84)
+                        TableColumn("已读 / 章节") { item in Text("\(item.completed) / \(item.trail.chapters.count)") }.width(90)
+                        TableColumn("占用空间") { item in Text(ByteCountFormatter.string(fromByteCount:sizes[item.id,default:0],countStyle:.file)) }.width(100)
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with:.offset(y:8)))
                 }
             }
+            .animation(.easeOut(duration:reduceMotion ? 0.12 : 0.22),value:grid)
             HStack {
                 Button("全选") { selection = Set(results.map(\.id)) }
                 Button("清空") { selection.removeAll() }
                 Text("已选 \(chosen.count) 部").foregroundStyle(.secondary)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .animation(reduceMotion ? nil : .easeOut(duration:0.18),value:chosen.count)
                 Spacer()
-                Button("收藏") { setFavorite(true) }.disabled(chosen.isEmpty)
-                Button("取消收藏") { setFavorite(false) }.disabled(chosen.isEmpty)
+                if compact {
+                    Menu("收藏") {
+                        Button("添加收藏") { setFavorite(true) }
+                        Button("取消收藏") { setFavorite(false) }
+                    }.fixedSize().disabled(chosen.isEmpty)
+                } else {
+                    Button("收藏") { setFavorite(true) }.disabled(chosen.isEmpty)
+                    Button("取消收藏") { setFavorite(false) }.disabled(chosen.isEmpty)
+                }
                 Button("批量编辑") { editing = true }.disabled(chosen.isEmpty).buttonStyle(.borderedProminent).tint(.orange)
             }
             if !notice.isEmpty { Text(notice).foregroundStyle(.orange) }
-        }.padding(24).frame(minWidth:820,minHeight:604).background(Color(white:0.12))
+        }.padding(16)
+        .frame(minWidth:380,idealWidth:820,minHeight:320,idealHeight:604)
+        .onGeometryChange(for:Bool.self,of:{ $0.size.width < 680 }) { compact = $0 }
+        .background(Color(white:0.12))
         .sheet(isPresented:$editing) {
             VStack(alignment:.leading,spacing:16) {
                 Text("批量修改 \(chosen.count) 部作品").font(.title.bold())

@@ -449,6 +449,8 @@ private struct ResumeShelf: View {
 // MARK: - Library navigation
 
 struct Reader: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     #if os(tvOS)
     @AppStorage("reader.profile") private var profile = ""
     #else
@@ -457,6 +459,36 @@ struct Reader: View {
     #if os(macOS)
     @AppStorage("mountedShelf.path") private var mounted = ""
     @State private var findText = false
+    @State private var libraryKeySelection: URL?
+    @State private var libraryGridWidth: CGFloat = 0
+
+    private func handleLibraryKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else { return false }
+        if event.keyCode == 53, parent != nil || selectingChapters {
+            if !event.isARepeat {
+                if selectingChapters { endSelection() } else { navigate(nil) }
+            }
+            return true
+        }
+        let entries = visibleBooks
+        guard !entries.isEmpty else { return false }
+        let selection = libraryKeySelection.flatMap { entries.firstIndex(of:$0) }
+        if event.readingKeyCode == 49 {
+            guard !event.isARepeat else { return true }
+            let url = entries[selection ?? 0]
+            if !chooseChapter(url) {
+                if isSeries(url) { navigate(url) } else { current = url }
+            }
+            return true
+        }
+        let spacing: CGFloat = listing ? 10 : gridGap
+        let minimum = listing ? chapterWidth : tileWidth
+        let inset = listing ? 6 : gridInset
+        let columns = max(1,Int((max(0,libraryGridWidth-2*inset)+spacing)/(minimum+spacing)))
+        guard let target = keyboardGridIndex(event.keyCode, current:selection, count:entries.count, columns:columns) else { return false }
+        libraryKeySelection = entries[target]
+        return true
+    }
     #endif
     #if os(macOS)
     @StateObject private var host = MangaHost()
@@ -738,6 +770,29 @@ struct Reader: View {
     @State private var revision = 0
     #endif
     @State private var jump: PageMark?
+    @State private var previousPosition: PageMark?
+    @State private var previousFolder: URL?
+
+    private func openChapter(_ target: URL, _ prepared: PreparedChapter?) {
+        if let current, let position = ReadingProgress.load(current) {
+            previousFolder = current
+            previousPosition = PageMark(folder:current,page:position.page,fraction:position.fraction)
+        }
+        jump = nil
+        switchedChapter = true
+        handoff = prepared
+        current = target
+    }
+
+    private func restoreChapter() {
+        guard let previousFolder, let previousPosition else { return }
+        jump = previousPosition
+        handoff = nil
+        switchedChapter = true
+        current = previousFolder
+        self.previousFolder = nil
+        self.previousPosition = nil
+    }
     @StateObject private var transfer = Transfer()
     @Environment(\.scenePhase) private var scenePhase
     @State private var editing: URL?
@@ -1088,9 +1143,9 @@ struct Reader: View {
                 #endif
             } else if let current {
                 #if os(tvOS)
-                Book(playback:playback,jump:jump,folder:current,initial:handoff,switched:switchedChapter,open:{ jump = nil; switchedChapter = true; handoff = $1; self.current = $0 },close:{ playback.reset(); handoff = nil; switchedChapter = false; jump = nil; self.current = nil }).id(current)
+                Book(playback:playback,jump:jump,folder:current,initial:handoff,switched:switchedChapter,open:openChapter,restoreChapter:previousPosition == nil ? nil : restoreChapter,close:{ playback.reset(); handoff = nil; switchedChapter = false; jump = nil; previousPosition = nil; previousFolder = nil; self.current = nil }).id(current)
                 #else
-                Book(jump:jump,folder: current,initial:handoff,switched:switchedChapter,open:{ jump = nil; switchedChapter = true; handoff = $1; self.current = $0 }) { handoff = nil; switchedChapter = false; jump = nil; self.current = nil }.id(current)
+                Book(jump:jump,folder: current,initial:handoff,switched:switchedChapter,open:openChapter,restoreChapter:previousPosition == nil ? nil : restoreChapter) { handoff = nil; switchedChapter = false; jump = nil; previousPosition = nil; previousFolder = nil; self.current = nil }.id(current)
                 #endif
             } else {
                 #if os(macOS)
@@ -1099,14 +1154,19 @@ struct Reader: View {
                 } detail: {
                     libraryView
                 }
+                .onGeometryChange(for: Bool.self, of: { $0.size.width < 620 }) { narrow in
+                    withAnimation(reduceMotion ? nil : .timingCurve(0.2,0.75,0.25,1,duration:0.26)) {
+                        columns = narrow ? .detailOnly : .all
+                    }
+                }
                 #else
                 libraryView
                 #endif
             }
-        }.animation(.easeInOut(duration:0.22),value:parent)
-        .animation(.easeInOut(duration:0.22),value:books)
-        .animation(.easeInOut(duration:0.22),value:sharing)
-        .animation(.easeInOut(duration:0.22),value:current)
+        }.animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:parent)
+        .animation(reduceMotion ? nil : .easeInOut(duration:0.22),value:books)
+        .animation(reduceMotion ? .easeOut(duration:0.12) : .easeInOut(duration:0.22),value:sharing)
+        .animation(reduceMotion ? .easeOut(duration:0.12) : .easeInOut(duration:0.22),value:current)
         .frame(maxWidth: .infinity,maxHeight: .infinity).background(Color.black.ignoresSafeArea()).preferredColorScheme(.dark)
         #if os(iOS)
         .onOpenURL(perform:importDocument)
@@ -1200,23 +1260,27 @@ struct Reader: View {
                     }
                 }
                 Text(parent.map(bookTitle) ?? libraryTitle).font(.title.bold()).lineLimit(1)
+                    .help(parent.map(bookTitle) ?? libraryTitle)
                 Spacer()
                 #if os(macOS)
-                if parent == nil {
-                    Menu {
+                Menu {
+                    if parent == nil {
+                        Button("新建漫画") { renaming = nil; name = ""; naming = true }
                         Button("选择单话合并") { selectingChapters = true }
                         Button("扫描可合并的单话",action:scanMerges)
                         Toggle("导入后推荐归类",isOn:$suggestMerge)
-                    } label: { Image(systemName:"rectangle.stack.badge.plus") }.help("整理单话")
+                        Divider()
+                        Button("同步图库到设备") {
+                            transfer.status = ""; syncing = true; sharing = true
+                        }.disabled(books.isEmpty)
+                    }
+                    Button("发送到设备") {
+                        transfer.status = ""; syncing = false; sharing = true
+                    }.disabled(books.isEmpty)
+                } label: {
+                    Image(systemName:"ellipsis")
+                        .accessibilityLabel("图库操作").help("图库操作")
                 }
-                if parent == nil { Button { renaming = nil; name = ""; naming = true } label: { Symbol("create_new_folder","新建漫画") } }
-                if parent == nil {
-                    Button { transfer.status = ""; syncing = true; sharing = true } label: {
-                        Image(systemName:"icloud.and.arrow.up").font(.system(size: 18))
-                            .accessibilityLabel("同步图库到 Apple TV、iPhone 或 iPad")
-                    }.disabled(books.isEmpty).help("同步图库到 Apple TV、iPhone 或 iPad")
-                }
-                Button { transfer.status = ""; syncing = false; sharing = true } label: { Symbol("cast","发送到设备") }.disabled(books.isEmpty)
                 Button {
                     let p = NSOpenPanel()
                     p.canChooseDirectories = true
@@ -1324,6 +1388,9 @@ struct Reader: View {
                             }
                             #if os(macOS)
                             .focusEffectDisabled()
+                            .overlay {
+                                if libraryKeySelection == url { RoundedRectangle(cornerRadius:12).strokeBorder(.orange,lineWidth:3).allowsHitTesting(false) }
+                            }
                             .draggable(url)
                             .overlay {
                                 if highlighted == url {
@@ -1385,17 +1452,39 @@ struct Reader: View {
                         }
                     }.padding(listing ? 6 : gridInset)
                 }.id(listing)
+                #if os(macOS)
+                .onGeometryChange(for:CGFloat.self,of:{ $0.size.width }) { libraryGridWidth = $0 }
+                .onChange(of:libraryKeySelection) { _, item in
+                    if let item { proxy.scrollTo(item,anchor:.center) }
+                }
+                .background(ReadingInput(single:false,rtl:false,overlay:true,turn:{ _ in },key:handleLibraryKey))
+                #endif
                 .task(id:parent) {
                     await Task.yield()
+                    #if os(macOS)
+                    if parent == nil {
+                        libraryKeySelection = visibleBooks.first
+                        return
+                    }
+                    #endif
                     guard parent != nil, let first = books.first else { return }
                     let target = records.compactMapValues(\.readAt).max { $0.value < $1.value }?.key ?? first
                     proxy.scrollTo(target,anchor:.center)
                     try? await Task.sleep(for:.milliseconds(100))
-                    if !Task.isCancelled { chapterFocus = target }
+                    if !Task.isCancelled {
+                        #if os(macOS)
+                        libraryKeySelection = target
+                        #else
+                        chapterFocus = target
+                        #endif
+                    }
                 }
             }
             #if os(macOS)
             .id(activeCategory)
+            .onExitCommand(perform: parent == nil && !selectingChapters ? nil : {
+                if selectingChapters { endSelection() } else { navigate(nil) }
+            })
             #endif
         }.padding(libraryInset).onAppear { refresh() }
         .onChange(of:scenePhase) { _,phase in
@@ -1436,10 +1525,10 @@ struct Reader: View {
                         refresh()
                         message = "漫画信息已保存"
                     }
-                }.transition(.move(edge:.trailing))
+                }.transition(reduceMotion ? .opacity : .offset(x:24).combined(with:.opacity))
             }
         }
-        .animation(.easeInOut(duration:0.2),value:editing)
+        .animation(reduceMotion ? .easeOut(duration:0.12) : .easeOut(duration:0.23),value:editing)
         .alert("确认删除“" + (pendingDelete.map(bookTitle) ?? "") + "”？",
                isPresented:Binding(get:{ pendingDelete != nil }, set:{ if !$0 { pendingDelete = nil } }),
                presenting:pendingDelete) { url in
@@ -1539,6 +1628,13 @@ private struct ReadingViewport<Content: View, Pager: View>: View {
     @ViewBuilder let pager: (CGSize) -> Pager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var pagerAnimation: Animation {
+        if reduceMotion { return .easeOut(duration:0.12) }
+        return expanded
+            ? .timingCurve(0.18,0.8,0.28,1,duration:0.32)
+            : .timingCurve(0.4,0,0.7,1,duration:0.22)
+    }
+
     var body: some View {
         GeometryReader { full in
             VStack(spacing:0) {
@@ -1548,33 +1644,107 @@ private struct ReadingViewport<Content: View, Pager: View>: View {
                     let width = layout.available(full.size.width,strip:false) - CGFloat(layout.gap * max(0,spread.end-spread.start-1))
                     let fitted = min(full.size.height,max(1,width)/max(0.001,ratio))
                     let scale = min(1,height/max(1,fitted))
-                    ZStack {
+                    Group {
+                    #if os(tvOS)
                         content()
                             .frame(width:full.size.width,height:full.size.height)
                             .scaleEffect(strip ? 1 : scale)
-                            .opacity(strip && expanded ? 0 : 1)
+                            .frame(width:remaining.size.width,height:height,alignment:strip ? .top : .center)
+                            .clipped()
                             .allowsHitTesting(!strip || !expanded)
-                        if strip && expanded {
-                            // Keep the live scroll view mounted at its original size and offset.
-                            PageSpread(pages:pages,spread:spread,plan:plan,layout:layout)
-                                .colorMultiply(tone)
-                                .frame(width:remaining.size.width,height:height)
-                                #if !os(tvOS)
-                                .contentShape(Rectangle())
-                                .onTapGesture { expanded = false }
-                                #endif
-                                .transition(reduceMotion ? .opacity : .scale(scale:1.18).combined(with:.opacity))
+                    #else
+                        ZStack {
+                            content()
+                                .frame(width:full.size.width,height:full.size.height)
+                                .scaleEffect(strip ? 1 : scale)
+                                .opacity(strip && expanded ? 0 : 1)
+                                .allowsHitTesting(!strip || !expanded)
+                            if strip && expanded {
+                                // Keep the live scroll view mounted at its original size and offset.
+                                PageSpread(pages:pages,spread:spread,plan:plan,layout:layout)
+                                    .colorMultiply(tone)
+                                    .frame(width:remaining.size.width,height:height)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { expanded = false }
+                                    .transition(reduceMotion ? .opacity : .scale(scale:1.04).combined(with:.opacity))
+                            }
                         }
+                        .frame(width:remaining.size.width,height:height)
+                    #endif
                     }
-                    .frame(width:remaining.size.width,height:height)
-                    .animation(reduceMotion ? nil : .easeInOut(duration:0.28),value:expanded)
+                    .animation(reduceMotion ? nil : pagerAnimation,value:expanded)
                 }
                 if expanded {
-                    pager(full.size).transition(reduceMotion ? .opacity : .move(edge:.bottom).combined(with:.opacity))
+                    pager(full.size)
+                        .transition(reduceMotion
+                                    ? .opacity.animation(.easeOut(duration:0.12))
+                                    : .offset(y:24).combined(with:.opacity))
                 }
             }
             .frame(width:full.size.width,height:full.size.height)
-            .animation(reduceMotion ? nil : .easeInOut(duration:0.28),value:expanded)
+            .animation(reduceMotion ? nil : pagerAnimation,value:expanded)
+        }
+    }
+}
+
+private struct ReadingThumbnails: View {
+    let pages: [Page]
+    let selection: ChapterSelection
+    let spread: Spread
+    let index: Int
+    let compact: Bool
+    let forwardRight: Bool
+    let focused: FocusState<Int?>.Binding
+    let select: (Int) -> Void
+
+    private var thumbHeight: CGFloat { compact ? 64 : 110 }
+
+    private func thumbnail(at page: Int) -> some View {
+        Button { select(page) } label: {
+            Picture(page:pages[page],small:true)
+                .frame(width:compact ? 46 : 78,height:thumbHeight)
+                .overlay {
+                    Rectangle().stroke((spread.start..<spread.end).contains(page) ? .orange : .clear,lineWidth:4)
+                }
+        }
+        #if os(tvOS)
+        .buttonStyle(.card)
+        .background(focused.wrappedValue == page ? Color.white.opacity(0.30) : .clear,
+                    in:RoundedRectangle(cornerRadius:8))
+        .accessibilityLabel("第\(selection.number(page)+1)页")
+        #else
+        .buttonStyle(.plain).buttonCursor()
+        #if os(macOS)
+        .overlay {
+            if index == page {
+                Rectangle().strokeBorder(.white,lineWidth:3).allowsHitTesting(false)
+            }
+        }
+        #endif
+        #endif
+        .focused(focused,equals:page)
+        .id(page)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing:14) {
+                    ForEach(pages.indices,id:\.self) { page in thumbnail(at:page) }
+                }.padding(12)
+            }
+            .frame(height:thumbHeight + (compact ? 24 : 35))
+            .environment(\.layoutDirection,forwardRight ? .leftToRight : .rightToLeft)
+            #if os(tvOS)
+            .focusSection()
+            #endif
+            .onAppear {
+                proxy.scrollTo(index,anchor:.center)
+                #if os(iOS)
+                focused.wrappedValue = index
+                #endif
+            }
+            .onChange(of:index) { _,page in proxy.scrollTo(page,anchor:.center) }
         }
     }
 }
@@ -1591,6 +1761,7 @@ struct Book: View {
     let initial: PreparedChapter?
     let switched: Bool
     let open: (URL,PreparedChapter?) -> Void
+    let restoreChapter: (() -> Void)?
     let close: () -> Void
     @State private var pages = [Page]()
     @State private var index = 0
@@ -1614,9 +1785,20 @@ struct Book: View {
     }
     private var chapterMode: String { seamless ? "无缝衔接" : automatic ? "倒计时 3 秒" : "手动确认" }
     @State private var plan = PagePlan([],ReadingLayout())
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settings = false
     @State private var status = ""
     @State private var appliedTrim = 0
+    private var deviceLayoutDefault: ReadingLayout? {
+        #if os(tvOS)
+        return ReadingLayout()
+        #elseif os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .phone ? ReadingLayout(mode:0) : nil
+        #else
+        return nil
+        #endif
+    }
+
     private var mode: Int { layout.mode }
     private var strip: Bool { plan.strip }
     private var forwardRight: Bool { strip || !layout.rtl }
@@ -1668,6 +1850,9 @@ struct Book: View {
         controls = false
         status = ""
         settingsSection = nil
+        #if os(macOS)
+        keyboardCategory = SettingsSection.allCases.first
+        #endif
         settings = true
     }
     private func optionLabel(_ title:String,_ value:String) -> some View {
@@ -1828,7 +2013,7 @@ struct Book: View {
                 status = "已设为全局默认"
             }
             option("恢复默认设置","") {
-                apply(ReadingLayout.load(ReadingLayout.defaultKey),inherit:true)
+                apply(ReadingLayout.load(ReadingLayout.defaultKey,fallback:deviceLayoutDefault),inherit:true)
             }
         #if os(tvOS)
         case .quality:
@@ -1918,6 +2103,11 @@ struct Book: View {
             }
             Text(bookTitle(isSeries(folder.deletingLastPathComponent()) ? folder.deletingLastPathComponent() : folder))
                 .lineLimit(1).foregroundStyle(.secondary)
+            if settingsSection == .reading || settingsSection == .display || settingsSection == .manage {
+                Text(layoutKey.isEmpty || UserDefaults.standard.data(forKey:layoutKey) == nil
+                     ? "排版 · 沿用全局默认" : "排版 · 本作品自定义")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ScrollView {
                 VStack(spacing:12) {
                     if let section = settingsSection {
@@ -1928,6 +2118,13 @@ struct Book: View {
                                 status = ""
                                 settingsSection = section
                             }.focused($categoryFocus,equals:section)
+                            #if os(macOS)
+                            .overlay {
+                                if keyboardCategory == section {
+                                    RoundedRectangle(cornerRadius:10).strokeBorder(.orange,lineWidth:2).allowsHitTesting(false)
+                                }
+                            }
+                            #endif
                         }
                     }
                 }.padding(12)
@@ -1938,19 +2135,39 @@ struct Book: View {
     }
 
     private var settingsView: some View {
-        GeometryReader { box in
-            HStack(spacing:18) {
-                if box.size.width > 600 {
-                    VStack(spacing:14) {
-                        PageSpread(pages:pages,spread:spread,plan:plan,layout:layout)
-                            .colorMultiply(tone).background(paper).clipShape(RoundedRectangle(cornerRadius:12))
-                        Text("预览 · " + (strip ? "连续滚动" : modes[mode]) + (hideNumber ? "" : " · 第" + sourceLabel + "页"))
-                            .font(.callout)
+        let visible = settings && !zooming && !awaitingNext
+        return ZStack {
+            if visible {
+                Color.black.opacity(0.99).ignoresSafeArea()
+                    .transition(.opacity)
+            }
+            GeometryReader { box in
+                HStack(spacing:18) {
+                    if box.size.width > 600 {
+                        ZStack {
+                            if visible {
+                                VStack(spacing:14) {
+                                    PageSpread(pages:pages,spread:spread,plan:plan,layout:layout)
+                                        .colorMultiply(tone).background(paper).clipShape(RoundedRectangle(cornerRadius:12))
+                                    Text("预览 · " + (strip ? "连续滚动" : modes[mode]) + (hideNumber ? "" : " · 第" + sourceLabel + "页"))
+                                        .font(.callout)
+                                }.transition(.opacity)
+                            }
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     }
-                }
-                settingsPanel.frame(width:min(box.size.width,settingsWidth))
-            }.frame(width:box.size.width,height:box.size.height)
-        }.padding(20).background(Color.black.opacity(0.95).ignoresSafeArea())
+                    ZStack {
+                        if visible {
+                            settingsPanel.transition(reduceMotion ? .opacity : .move(edge:.trailing).combined(with:.opacity))
+                        }
+                    }.frame(width:min(box.size.width,settingsWidth))
+                }.frame(width:box.size.width,height:box.size.height)
+            }.padding(20)
+        }
+        .allowsHitTesting(visible)
+        .animation(reduceMotion ? .easeOut(duration:0.14) : .easeInOut(duration:0.27),value:visible)
+        #if os(macOS)
+        .onExitCommand(perform:visible ? backFromPanel : nil)
+        #endif
     }
     #if os(tvOS)
     private let settingsWidth: CGFloat = 620
@@ -2219,6 +2436,13 @@ struct Book: View {
     }
     private var toolsMenu:some View {
         Menu("更多") {
+            modeMenu
+            Button("阅读设置",action:showSettings)
+            ForEach(spread.start..<spread.end,id:\.self) { page in
+                Button(zoomTitle(page)) { zoom(page) }
+            }
+            Button("自动阅读") { handle(.play) }
+            Divider()
             Button("智能分镜") { showExtra("分镜") }
             if folder.path.hasPrefix(library.path+"/") {
                 let scene = highlight()
@@ -2249,11 +2473,11 @@ struct Book: View {
         }
     }
     private var tvReadingBar: some View {
-        HStack(spacing:28) {
+        HStack(spacing: 24) {
+            Button("图库",action:close)
             chapterBar(compact:true)
-            ForEach(spread.start..<spread.end,id:\.self) { page in
-                Button(zoomTitle(page)) { zoom(page) }
-            }
+            Spacer(minLength: 0)
+            if !hideNumber { Text("\(sourceLabel) / \(selection.source.count)").monospacedDigit() }
             let mark = PageMark(folder:folder,page:sourceIndex,fraction:session.progress.fraction)
             Button {
                 marks = mark.toggle(in:marks); PersonalState.touch(mark.root)
@@ -2261,7 +2485,7 @@ struct Book: View {
                 Image(systemName:mark.exists(in:marks) ? "bookmark.fill" : "bookmark")
             }.accessibilityLabel(mark.exists(in:marks) ? "取消书签" : "添加书签")
             toolsMenu
-            Button("自动阅读") { handle(.play) }
+            Button("收起") { controls = false }
         }.font(.callout).focusSection()
     }
     @ViewBuilder private var tvOverlay: some View {
@@ -2305,25 +2529,6 @@ struct Book: View {
         confirming = false
         save()
     }
-    private var tvModes: some View {
-        HStack(spacing: 28) {
-            Button("图库",action:close).focused($focused,equals:-8)
-            ForEach([4,1,2,3,0],id: \.self) { value in
-                Button { chooseMode(value) } label: {
-                    HStack(spacing:8) {
-                        if value == mode { Image(systemName:"checkmark") }
-                        Text(modeTitle(value))
-                    }
-                }.focused($focused,equals:-2-value)
-            }
-            Button("设置",action:showSettings)
-            Button("收起") { controls = false }.focused($focused,equals:-7)
-            if !hideNumber { Text("\(sourceLabel) / \(selection.source.count)").monospacedDigit() }
-        }
-        .buttonStyle(.bordered)
-        .focusSection()
-        .onAppear { focused = -2-mode }
-    }
     #endif
     private var modeMenu: some View {
         Menu {
@@ -2362,6 +2567,40 @@ struct Book: View {
 
     @State private var trail = ReadingTrail([])
     @State private var directory = false
+    @State private var unreadOnly = false
+    @State private var beforeJump: PageMark?
+    #if os(macOS)
+    @State private var windowIsFullScreen = false
+    @State private var keyboardCategory: SettingsSection?
+    @State private var keyboardChapter: URL?
+    @State private var keyboardScroll: (id: UUID, direction: Int)?
+    #endif
+
+    private func jumpWithinChapter(to page: Int, fraction: CGFloat = 0, rememberPosition: Bool = true) {
+        guard pages.indices.contains(page) else { return }
+        let target = selection.number(page)
+        guard target != sourceIndex || fraction != session.progress.fraction else { return }
+        if rememberPosition {
+            beforeJump = PageMark(folder:folder,page:sourceIndex,fraction:session.progress.fraction)
+        }
+        session.progress.page = target
+        session.progress.fraction = fraction
+        session.progress.readAt = Date()
+        index = page
+        if strip { revision += 1 }
+        save()
+    }
+
+    private func returnBeforeJump() {
+        guard let mark = beforeJump else {
+            save()
+            if saveError == nil { restoreChapter?() }
+            return
+        }
+        jumpWithinChapter(to:selection.position(mark.page),fraction:mark.fraction)
+        beforeJump = nil
+        controls = false
+    }
     @State private var seconds = 3
     @State private var interrupted = false
     @AppStorage(Profiles.key("advanceAutomatically")) private var automatic = true
@@ -2432,6 +2671,10 @@ struct Book: View {
         }
     }
 
+    private var directoryChapters: [URL] {
+        trail.chapters.filter { !unreadOnly || trail.records[$0]?.completed != true }
+    }
+
     private var directoryPanel: some View {
         VStack(alignment:.leading,spacing:20) {
             HStack {
@@ -2442,6 +2685,7 @@ struct Book: View {
             ProgressView(value:Double(trail.completed),total:Double(max(1,trail.chapters.count))).tint(.orange)
             HStack(spacing:24) {
                 Button("返回阅读",action:dismissPanel)
+                Button(unreadOnly ? "显示全部" : "只看未读") { unreadOnly.toggle() }
                 if let unread = trail.firstUnread {
                     Button("首个未读") { switchTo(unread) }
                 }
@@ -2452,7 +2696,7 @@ struct Book: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:tileSize),spacing:22)],spacing:24) {
-                        ForEach(trail.chapters,id:\.self) { url in
+                        ForEach(directoryChapters,id:\.self) { url in
                             Button { switchTo(url) } label: {
                                 HStack {
                                     Text(bookTitle(url)).lineLimit(1).minimumScaleFactor(0.65).truncationMode(.head)
@@ -2464,6 +2708,13 @@ struct Book: View {
                             }
                             .buttonStyle(LibraryButtonStyle(compact:true))
                             .focused($activeChapter,equals:url).id(url)
+                            #if os(macOS)
+                            .overlay {
+                                if keyboardChapter == url {
+                                    RoundedRectangle(cornerRadius:10).strokeBorder(.orange,lineWidth:2).allowsHitTesting(false)
+                                }
+                            }
+                            #endif
                         }
                     }.padding(18)
                 }
@@ -2471,6 +2722,23 @@ struct Book: View {
                     proxy.scrollTo(folder,anchor:.center)
                     try? await Task.sleep(for:.milliseconds(140))
                     if !Task.isCancelled { activeChapter = folder }
+                }
+                #if os(macOS)
+                .onAppear { keyboardChapter = directoryChapters.contains(folder) ? folder : directoryChapters.first }
+                .onChange(of:keyboardChapter) { _, item in
+                    if let item { proxy.scrollTo(item,anchor:.center) }
+                }
+                #endif
+                .onChange(of:unreadOnly) { _, only in
+                    #if os(macOS)
+                    keyboardChapter = only ? trail.firstUnread : folder
+                    #endif
+                    if let target = only ? trail.firstUnread : folder {
+                        proxy.scrollTo(target,anchor:.center)
+                        activeChapter = target
+                    } else {
+                        activeChapter = nil
+                    }
                 }
             }
         }
@@ -2639,7 +2907,7 @@ struct Book: View {
             partner = counterpart(in:library.appendingPathComponent(name,isDirectory:true))
         }
         #endif
-        layout = ReadingLayout.load(key)
+        layout = ReadingLayout.load(key,fallback:deviceLayoutDefault)
         installSelection(content,resume:session.progress.page)
         if chapterBanner, switched {
             chapterNotice = bookTitle(folder) + " · 原第 \(sourceIndex+1) 页"
@@ -2684,134 +2952,227 @@ struct Book: View {
         }
         index = plan.group(index,offset:delta).start
     }
-    var body: some View {
+    #if os(macOS)
+    private func handleMacKey(_ event: NSEvent) -> Bool {
+        let keyCode = event.readingKeyCode
+        if blocked {
+            if !event.isARepeat { interruptCountdown() }
+            if keyCode == 53 {
+                if !event.isARepeat {
+                    backFromPanel()
+                }
+                return true
+            }
+            if settings, settingsSection == nil {
+                let sections = SettingsSection.allCases
+                switch keyCode {
+                case 126, 125:
+                    let current = keyboardCategory.flatMap { sections.firstIndex(of:$0) }
+                    let next = current.map { $0 + (keyCode == 126 ? -1 : 1) } ?? 0
+                    keyboardCategory = sections[min(max(0,next),sections.count-1)]
+                    return true
+                case 49:
+                    if let keyboardCategory, !event.isARepeat {
+                        status = ""
+                        settingsSection = keyboardCategory
+                        return true
+                    }
+                default: break
+                }
+            }
+            if directory {
+                let chapters = directoryChapters
+                if keyCode == 49, let target = keyboardChapter ?? chapters.first {
+                    if !event.isARepeat { switchTo(target) }
+                    return true
+                }
+                if let target = keyboardGridIndex(keyCode,
+                    current:keyboardChapter.flatMap { chapters.firstIndex(of:$0) },count:chapters.count,columns:1) {
+                    keyboardChapter = chapters[target]
+                    return true
+                }
+            }
+            return false
+        }
+        let flags = event.modifierFlags
+        guard !flags.contains(.command), !flags.contains(.control), !flags.contains(.option) else { return false }
+        if keyCode == 53 {
+            if !event.isARepeat {
+                if controls { controls = false }
+                else if let window = event.window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+                else { close() }
+            }
+            return true
+        }
+        guard !pages.isEmpty else { return false }
+        if keyCode == 125 {
+            if !event.isARepeat { controls = true }
+            return true
+        }
+        if controls {
+            switch keyCode {
+            case 49, 126:
+                if !event.isARepeat { controls = false }
+                return true
+            case 123, 124:
+                let direction = (keyCode == 124) == forwardRight ? 1 : -1
+                let target = plan.group(index,offset:direction).start
+                if target != spread.start { jumpWithinChapter(to:target,rememberPosition:false) }
+                return true
+            default: return false
+            }
+        }
+        if event.isARepeat && [49,121,forwardRight ? 124 : 123].contains(keyCode) &&
+            (strip ? atBottom : spread.end == pages.count) { return true }
+        if strip {
+            let direction: Int
+            switch keyCode {
+            case 126, 116: direction = -1
+            case 121: direction = 1
+            case 49: direction = flags.contains(.shift) ? -1 : 1
+            default: direction = 0
+            }
+            if direction != 0 {
+                if atBottom && direction > 0 {
+                    if !event.isARepeat { reachedEnd() }
+                } else {
+                    keyboardScroll = (UUID(),direction)
+                }
+                return true
+            }
+        }
+        switch keyCode {
+        case 123: turn(forwardRight ? -1 : 1)
+        case 124: turn(forwardRight ? 1 : -1)
+        case 49: turn(flags.contains(.shift) ? -1 : 1)
+        case 115: jumpWithinChapter(to:0)
+        case 119: jumpWithinChapter(to:pages.count-1)
+        case 116: turn(-1)
+        case 121: turn(1)
+        case 126 where !strip: turn(-1)
+        default:
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "1", "2", "3": chooseMode(Int(event.charactersIgnoringModifiers ?? "") ?? 1)
+            case "m": if !event.isARepeat { chooseMode((mode+1)%5) }
+            case "f": if !event.isARepeat { event.window?.toggleFullScreen(nil) }
+            default: return false
+            }
+        }
+        return true
+    }
+    #endif
+
+    private var readingPages: some View {
+        Group {
+            if strip {
+                #if os(macOS)
+                GeometryReader { box in
+                    let size = layout.available(box.size.width,strip:true)
+                    MacStrip(pages:pages,width:size,gap:CGFloat(layout.gap),index:index,fraction:session.progress.page == sourceIndex ? session.progress.fraction : 0,
+                             changed:scroll,end:reachedEnd,keyboardScroll:keyboardScroll)
+                }
+                #elseif os(tvOS)
+                // Release strip focus during zoom. Remount at the saved page fraction.
+                if !zooming {
+                    TVReader(pages:pages,layout:layout,index:$index,paused:controls || blocked || phase != .active,
+                             fraction:session.progress.fraction,changed:scroll,end:reachedEnd,
+                             toggle:{ handle(.select) },buttons:buttons,step:scrollStep,options:scrollOptions,rate:playing ? CGFloat(scrollSpeed) : 0,
+                             remote:{ handle($0) })
+                        .id("\(snap)-\(pictureID)")
+                        .padding(.vertical,CGFloat(margin))
+                        .ignoresSafeArea()
+                }
+                #else
+                TVReader(pages: pages, layout:layout, index: $index, paused: controls || blocked,
+                         fraction:session.progress.fraction, changed:scroll, end:reachedEnd,
+                         toggle: { controls.toggle() }).ignoresSafeArea()
+                #endif
+            } else {
+                PageSpread(pages:pages,spread:spread,plan:plan,layout:layout).frame(maxWidth: .infinity,maxHeight: .infinity)
+                #if !os(tvOS)
+                .gesture(DragGesture(minimumDistance: 30).onEnded { v in
+                    let d = v.translation
+                    let forward = abs(d.width) > abs(d.height) ? (d.width > 0) == layout.rtl : d.height < 0
+                    turn(forward ? 1 : -1)
+                 })
+                #endif
+            }
+        }
+        .colorMultiply(tone)
+        #if os(tvOS)
+        .padding(.vertical,strip ? 0 : CGFloat(margin))
+        #endif
+        .id(strip ? "\(revision)-\(layout.width)-\(layout.gap)-\(appliedTrim)" : "pages")
+        .contentShape(Rectangle())
+        #if os(macOS)
+        .onTapGesture { controls.toggle() }
+        .focusable().focusEffectDisabled()
+        #elseif os(iOS)
+        .onTapGesture { if !strip { controls.toggle() } }
+        #else
+        .overlay {
+            if !strip && !controls && !blocked && phase == .active {
+                RemoteSurface(magnified:false,buttons:buttons) { handle($0) }
+            }
+        }
+        #endif
+    }
+
+    private func readingPager(size: CGSize) -> some View {
+        let compact = size.height < 550 || size.width < 560
+        return VStack(spacing: compact ? 6 : 14) {
+            if let next, nearEnd, preloadEnabled {
+                let state = prepared?.folder == next ? "已预加载" : prefetchFailed ? "预加载失败" : "正在预加载"
+                Text(state + " · " + bookTitle(next)).font(.caption).lineLimit(1).foregroundStyle(.orange)
+            }
+            #if os(tvOS)
+            tvReadingBar
+            #else
+            chapterBar(compact:compact)
+            HStack {
+                #if os(macOS)
+                let mark = PageMark(folder:folder,page:sourceIndex,fraction:session.progress.fraction)
+                Button(mark.exists(in:marks) ? "取消书签" : "添加书签") { marks = mark.toggle(in:marks); PersonalState.touch(mark.root) }
+                #else
+                Button(action:close) { Symbol("collections_bookmark","图库") }
+                modeMenu
+                Button("阅读设置",action:showSettings)
+                #endif
+                Spacer()
+                Text("\(sourceLabel) / \(selection.source.count)").monospacedDigit()
+                Button { controls = false } label: { Symbol("expand_more","收起") }
+            }
+            #endif
+            if beforeJump != nil || restoreChapter != nil {
+                Button("返回跳转前位置",action:returnBeforeJump)
+            }
+            ReadingThumbnails(pages:pages,selection:selection,spread:spread,index:index,
+                              compact:compact,forwardRight:forwardRight,focused:$focused) { page in
+                jumpWithinChapter(to:page)
+                controls = false
+            }
+        }.padding(compact ? 8 : 24).background(.black.opacity(0.65)).background(.ultraThinMaterial)
+    }
+
+    private var readingSurface: some View {
         ZStack(alignment: .bottom) {
             paper.ignoresSafeArea()
             if pages.isEmpty {
                 if loaded { Button("无可读图片 · 返回图库", action: close) } else { ProgressView() }
             } else {
                 ReadingViewport(expanded:$controls,strip:strip,pages:pages,spread:spread,plan:plan,layout:layout,tone:tone) {
-                    Group {
-                        if strip {
-                            #if os(macOS)
-                            GeometryReader { box in
-                                let size = layout.available(box.size.width,strip:true)
-                                MacStrip(pages:pages,width:size,gap:CGFloat(layout.gap),index:index,fraction:session.progress.page == sourceIndex ? session.progress.fraction : 0,
-                                         changed:scroll,end:reachedEnd)
-                            }
-                            #elseif os(tvOS)
-                            // Release strip focus during zoom. Remount at the saved page fraction.
-                            if !zooming {
-                                TVReader(pages:pages,layout:layout,index:$index,paused:controls || blocked || phase != .active,
-                                         fraction:session.progress.fraction,changed:scroll,end:reachedEnd,
-                                         toggle:{ handle(.select) },buttons:buttons,step:scrollStep,options:scrollOptions,rate:playing ? CGFloat(scrollSpeed) : 0,
-                                         remote:{ handle($0) })
-                                    .id("\(snap)-\(pictureID)")
-                                    .padding(.vertical,CGFloat(margin))
-                                    .ignoresSafeArea()
-                            }
-                            #else
-                            TVReader(pages: pages, layout:layout, index: $index, paused: controls || blocked,
-                                     fraction:session.progress.fraction, changed:scroll, end:reachedEnd,
-                                     toggle: { controls.toggle() }).ignoresSafeArea()
-                            #endif
-                        } else {
-                            PageSpread(pages:pages,spread:spread,plan:plan,layout:layout).frame(maxWidth: .infinity,maxHeight: .infinity)
-                            #if !os(tvOS)
-                            .gesture(DragGesture(minimumDistance: 30).onEnded { v in
-                                let d = v.translation
-                                let forward = abs(d.width) > abs(d.height) ? (d.width > 0) == layout.rtl : d.height < 0
-                                turn(forward ? 1 : -1)
-                             })
-                            #endif
-                        }
-                    }
-                    .colorMultiply(tone)
-                    #if os(tvOS)
-                    .padding(.vertical,strip ? 0 : CGFloat(margin))
-                    #endif
-                    .id(strip ? "\(revision)-\(layout.width)-\(layout.gap)-\(appliedTrim)" : "pages")
-                    .contentShape(Rectangle())
-                    #if os(macOS)
-                    .onTapGesture { controls.toggle() }
-                    .focusable().focusEffectDisabled()
-                    .onKeyPress(.rightArrow) { turn(forwardRight ? 1 : -1); return .handled }
-                    .onKeyPress(.leftArrow) { turn(forwardRight ? -1 : 1); return .handled }
-                    #elseif os(iOS)
-                    .onTapGesture { if !strip { controls.toggle() } }
-                    #else
-                    .overlay {
-                        if !strip && !controls && !blocked && phase == .active {
-                            RemoteSurface(magnified:false,buttons:buttons) { handle($0) }
-                        }
-                    }
-                    #endif
+                    readingPages
                 } pager: { size in
-                    let compact = size.height < 550 || size.width < 560
-                    let thumbHeight: CGFloat = compact ? 64 : 110
-                    VStack(spacing: compact ? 6 : 14) {
-                        if let next, nearEnd, preloadEnabled {
-                            let state = prepared?.folder == next ? "已预加载" : prefetchFailed ? "预加载失败" : "正在预加载"
-                            Text(state + " · " + bookTitle(next)).font(.caption).lineLimit(1).foregroundStyle(.orange)
-                        }
-                        #if os(tvOS)
-                        tvReadingBar
-                        tvModes
-                        #else
-                        chapterBar(compact:compact)
-                        HStack {
-                            Button(action:close) { Symbol("collections_bookmark","图库") }
-                            modeMenu
-                            #if os(macOS)
-                            let mark = PageMark(folder:folder,page:sourceIndex,fraction:session.progress.fraction)
-                            Button(mark.exists(in:marks) ? "取消书签" : "添加书签") { marks = mark.toggle(in:marks); PersonalState.touch(mark.root) }
-                            #endif
-                            Button("阅读设置",action:showSettings)
-                            Spacer()
-                            Text("\(sourceLabel) / \(selection.source.count)").monospacedDigit()
-                            Button { controls = false } label: { Symbol("expand_more","收起") }
-                        }
-                        #endif
-                        ScrollViewReader { proxy in
-                            ScrollView(.horizontal) {
-                                LazyHStack(spacing: 14) {
-                                    ForEach(pages.indices,id: \.self) { i in
-                                        Button { index = i; controls = false } label: {
-                                            Picture(page: pages[i],small: true).frame(width:compact ? 46 : 78,height:thumbHeight)
-                                                .overlay(Rectangle().stroke((spread.start..<spread.end).contains(i) ? .orange : .clear,lineWidth: 4))
-                                        }
-                                        #if os(tvOS)
-                                        .buttonStyle(.card)
-                                        .background(focused == i ? Color.white.opacity(0.30) : .clear,
-                                                    in:RoundedRectangle(cornerRadius:8))
-                                        .accessibilityLabel("第\(selection.number(i)+1)页")
-                                        #else
-                                        .buttonStyle(.plain).buttonCursor()
-                                        #endif
-                                        .focused($focused,equals: i).id(i)
-                                    }
-                                }.padding(12)
-                            }.frame(height:thumbHeight + (compact ? 24 : 35))
-                            .environment(\.layoutDirection, forwardRight ? .leftToRight : .rightToLeft)
-                            #if os(tvOS)
-                            .focusSection()
-                            .onAppear { proxy.scrollTo(index,anchor: .center) }
-                            #else
-                            .onAppear { proxy.scrollTo(index,anchor: .center); focused = index }
-                            #endif
-                            .onChange(of: index) { _, i in proxy.scrollTo(i,anchor: .center) }
-                        }
-                    }.padding(compact ? 8 : 24).background(.black.opacity(0.65)).background(.ultraThinMaterial)
+                    readingPager(size:size)
                 }
             }
         }
         .disabled(blocked)
         .overlay {
-            if blocked && !zooming && !awaitingNext {
+            if blocked && !settings && !zooming && !awaitingNext {
                 ZStack {
                     Color.black.opacity(0.78).ignoresSafeArea()
-                    if settings { settingsView }
-                    else if directory {
+                    if directory {
                         #if os(iOS)
                         directoryPanel.padding(6)
                         #else
@@ -2825,6 +3186,7 @@ struct Book: View {
                 #endif
             }
         }
+        .overlay { settingsView }
         .background {
             GeometryReader { box in
                 Color.clear.task(id:preloadRequest) {
@@ -2846,44 +3208,14 @@ struct Book: View {
             }
         }
         .animation(.easeInOut(duration:0.2),value:strip)
+    }
+
+    var body: some View {
+        readingSurface
         #if os(macOS)
-        .background(ReadingInput(single: !strip, rtl:layout.rtl, overlay: controls || blocked, turn: turn) { event in
-            if blocked {
-                if event.keyCode == 53 { backFromPanel(); return true }
-                return false
-            }
-            if event.isARepeat && [49,121,125,forwardRight ? 124 : 123].contains(event.keyCode) &&
-                (strip ? atBottom : spread.end == pages.count) { return true }
-            let flags = event.modifierFlags
-            guard !flags.contains(.command), !flags.contains(.control), !flags.contains(.option) else { return false }
-            if event.keyCode == 53 {
-                if !event.isARepeat {
-                    if controls { controls = false }
-                    else if let window = event.window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
-                    else { close() }
-                }
-                return true
-            }
-            guard !pages.isEmpty else { return false }
-            switch event.keyCode {
-            case 36, 76: if !event.isARepeat { controls.toggle() }
-            case 49: turn(flags.contains(.shift) ? -1 : 1)
-            case 115: index = 0
-            case 119: index = pages.count - 1
-            case 116: turn(-1)
-            case 121: turn(1)
-            case 126 where !strip: turn(-1)
-            case 125 where !strip: turn(1)
-            default:
-                switch event.charactersIgnoringModifiers?.lowercased() {
-                case "1", "2", "3": chooseMode(Int(event.charactersIgnoringModifiers ?? "") ?? 1)
-                case "m": if !event.isARepeat { chooseMode((mode+1)%5) }
-                case "f": if !event.isARepeat { event.window?.toggleFullScreen(nil) }
-                default: return false
-                }
-            }
-            return true
-        })
+        .background(ReadingInput(single: !strip, rtl:layout.rtl, overlay:controls || blocked,
+                                 turn:turn,key:handleMacKey,fullScreenChanged:{ windowIsFullScreen = $0 }))
+        .modifier(ReadingToolbarVisibility(isFullScreen:windowIsFullScreen))
         .toolbar {
             Button(action:close) { Symbol("collections_bookmark","图库") }
             modeMenu
@@ -2896,17 +3228,19 @@ struct Book: View {
                     apply(draft)
                 }),in:ReadingLayout.stripWidthRange).frame(width:110).disabled(blocked)
             }
-            Button { turn(forwardRight ? -1 : 1) } label: { Symbol("chevron_left",forwardRight ? "上一页" : "下一页") }.keyboardShortcut(.leftArrow,modifiers: [])
-            Button { turn(forwardRight ? 1 : -1) } label: { Symbol("chevron_right",forwardRight ? "下一页" : "上一页") }.keyboardShortcut(.rightArrow,modifiers: [])
+            Button { turn(forwardRight ? -1 : 1) } label: { Symbol("chevron_left",forwardRight ? "上一页" : "下一页") }
+            Button { turn(forwardRight ? 1 : -1) } label: { Symbol("chevron_right",forwardRight ? "下一页" : "上一页") }
             Button { controls.toggle() } label: { Symbol("photo_library","分页器") }
             Menu {
                 Text("1 / 2 / 3 · 单页 / 双页 / 三页")
                 Text(layout.rtl ? "双指向右或向上滑动翻到下一页" : "双指向左或向上滑动翻到下一页")
-                Text("空格 / Shift 空格 · 下一页 / 上一页")
-                Text("↑ ↓ 或 Page Up / Down · 上一页 / 下一页")
-                Button("首页    Home") { index = 0 }
-                Button("末页    End") { turn(pages.count) }
-                Button("显示或收起分页器    Return") { controls.toggle() }
+                Text("空格或 Enter · 下一页，按住 Shift · 上一页")
+                Text("↓ · 打开分页器，↑ · 收起分页器")
+                Text("Page Up / Down · 翻页或滚动一屏")
+                Button("首页    Home") { jumpWithinChapter(to:0) }
+                Button("末页    End") { jumpWithinChapter(to:pages.count-1) }
+                Button("返回跳转前位置",action:returnBeforeJump).disabled((beforeJump == nil && restoreChapter == nil) || blocked)
+                Button("显示或收起分页器") { controls.toggle() }
                 Button("切换阅读模式    M") { chooseMode((mode+1)%5) }
                 Button("切换全屏    F") { NSApp.keyWindow?.toggleFullScreen(nil) }
                 Text("Esc · 收起分页器、退出全屏或返回图库")
@@ -2956,7 +3290,7 @@ struct Book: View {
             playback.stop()
             if special != nil { special = nil } else if blocked { backFromPanel() } else if controls { controls = false } else { close() }
         }
-        .onChange(of: controls) { _,show in if !blocked { focused = show ? -2-mode : (strip ? nil : -1) } }
+        .onChange(of: controls) { _,show in if !blocked { focused = show ? index : (strip ? nil : -1) } }
         #endif
         .alert("保存阅读记录失败",isPresented:Binding(get:{ saveError != nil },set:{ if !$0 { saveError = nil } })) {
             Button("确定") {}
@@ -3057,12 +3391,47 @@ struct PageSwipe {
     }
 }
 
+private func keyboardGridIndex(_ key: UInt16, current: Int?, count: Int, columns: Int) -> Int? {
+    guard count > 0 else { return nil }
+    let offset: Int
+    switch key {
+    case 123: offset = -1
+    case 124: offset = 1
+    case 125: offset = columns
+    case 126: offset = -columns
+    default: return nil
+    }
+    return current.map { min(max(0,$0+offset),count-1) } ?? 0
+}
+
+private struct ReadingToolbarVisibility: ViewModifier {
+    let isFullScreen: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.windowToolbarFullScreenVisibility(.onHover)
+        } else {
+            content.toolbar(isFullScreen ? .hidden : .automatic, for:.windowToolbar)
+        }
+    }
+}
+
+private extension NSEvent {
+    var readingKeyCode: UInt16 {
+        switch keyCode {
+        case 36, 76: return 49 // Return and keypad Enter share Space's action.
+        default: return keyCode
+        }
+    }
+}
+
 private struct ReadingInput: NSViewRepresentable {
     let single: Bool
     let rtl: Bool
     let overlay: Bool
     let turn: (Int) -> Void
     let key: (NSEvent) -> Bool
+    var fullScreenChanged: ((Bool) -> Void)? = nil
 
     final class Surface: NSView {
         var input: ReadingInput?
@@ -3072,7 +3441,13 @@ private struct ReadingInput: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             removeMonitor()
-            guard window != nil else { return }
+            guard let window else { return }
+            if #unavailable(macOS 15.0), input?.fullScreenChanged != nil {
+                let center = NotificationCenter.default
+                center.addObserver(self,selector:#selector(fullScreenStateChanged(_:)),name:NSWindow.didEnterFullScreenNotification,object:window)
+                center.addObserver(self,selector:#selector(fullScreenStateChanged(_:)),name:NSWindow.didExitFullScreenNotification,object:window)
+                DispatchQueue.main.async { [weak self] in self?.updateFullScreen() }
+            }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { [weak self] event in
                 guard let self, let input = self.input, let window = self.window,
                       window.isKeyWindow, event.window === window, window.attachedSheet == nil,
@@ -3091,12 +3466,26 @@ private struct ReadingInput: NSViewRepresentable {
                 return nil
             }
         }
+        @objc private func fullScreenStateChanged(_ notification: Notification) {
+            updateFullScreen()
+        }
+
+        private func updateFullScreen() {
+            guard let window else { return }
+            input?.fullScreenChanged?(window.styleMask.contains(.fullScreen))
+        }
+
         func removeMonitor() {
+            NotificationCenter.default.removeObserver(self)
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
     }
-    func makeNSView(context: Context) -> Surface { Surface() }
+    func makeNSView(context: Context) -> Surface {
+        let view = Surface()
+        view.input = self
+        return view
+    }
     func updateNSView(_ view: Surface, context: Context) { view.input = self }
     static func dismantleNSView(_ view: Surface, coordinator: ()) { view.removeMonitor() }
 }
@@ -3114,6 +3503,7 @@ private struct MacStrip: NSViewRepresentable {
     let fraction: CGFloat
     let changed: (Int,CGFloat,Bool) -> Void
     let end: () -> Void
+    let keyboardScroll: (id: UUID, direction: Int)?
 
     func makeNSView(context: Context) -> StripView { StripView() }
     func updateNSView(_ view: StripView, context: Context) {
@@ -3147,8 +3537,18 @@ private struct MacStrip: NSViewRepresentable {
                 contentView.postsBoundsChangedNotifications = true
                 NotificationCenter.default.addObserver(self,selector:#selector(moved),name:NSView.boundsDidChangeNotification,object:contentView)
             }
+            let scrollRequest = next.keyboardScroll
+            let shouldScroll = input != nil && input?.keyboardScroll?.id != scrollRequest?.id
             input = next
             if resize || page != next.index { reposition() }
+            if shouldScroll, let scrollRequest {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.input?.keyboardScroll?.id == scrollRequest.id else { return }
+                    let y = documentVisibleRect.minY + CGFloat(scrollRequest.direction) * contentSize.height * 0.85
+                    contentView.scroll(to:NSPoint(x:0,y:max(0,min(y,canvas.frame.height-contentSize.height))))
+                    reflectScrolledClipView(contentView)
+                }
+            }
         }
 
         override func layout() {
@@ -3344,8 +3744,9 @@ private struct CountdownInput: NSViewRepresentable {
     final class Monitor: NSView { var token: Any? }
     func makeNSView(context: Context) -> Monitor {
         let view = Monitor()
-        view.token = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown,.mouseMoved,.scrollWheel,.magnify,.swipe]) { [weak view] event in
-            if let window = view?.window, event.window === window { action() }
+        view.token = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel,.magnify,.swipe]) { [weak view] event in
+            if let window = view?.window, event.window === window,
+               event.type != .keyDown || !event.isARepeat { action() }
             return event
         }
         return view

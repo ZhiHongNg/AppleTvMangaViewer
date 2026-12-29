@@ -304,12 +304,13 @@ struct ReadingLayout: Codable, Hashable, Sendable {
             && Self.gaps.contains(gap) && (macStripWidth.map(Self.stripWidthRange.contains) ?? true)
     }
 
-    static func load(_ key: String, defaults: UserDefaults = .standard) -> Self {
+    static func load(_ key: String, defaults: UserDefaults = .standard, fallback: Self? = nil) -> Self {
         for candidate in [key,defaultKey] {
             if let data = defaults.data(forKey:candidate),
                let value = try? JSONDecoder().decode(Self.self,from:data),
                value.isValid { return value }
         }
+        if let fallback { return fallback }
         if let old = defaults.object(forKey:"readerPageLayout") as? Int, (0...3).contains(old) {
             return Self(mode:old,separateCover:false,isolateWide:false)
         }

@@ -206,9 +206,15 @@ struct Gallery: View {
         }
         restore += 1
     }
+    private let secondaryTabs = ["分类","在线","更多","设置"]
+
+    private func navigationFocus(for tab: String) -> String {
+        secondaryTabs.contains(tab) ? "navMenu" : "nav" + tab
+    }
+
     private func tab(_ name:String) {
         route = GalleryRoute(tab:name)
-        focus = "nav"+name
+        focus = navigationFocus(for: name)
     }
     private func load() async {
         let job = Task.detached(priority:.userInitiated) {
@@ -237,12 +243,27 @@ struct Gallery: View {
                 HStack(spacing:30) {
                     Text("MangaDex").font(.system(size:46,weight:.heavy))
                     Spacer()
-                    ForEach(["首页","图库","收藏","分类","搜索","在线","更多","设置"],id:\.self) { name in
+                    ForEach(["首页","图库","收藏","搜索"],id:\.self) { name in
                         Button { tab(name) } label: {
                             Text(name).font(.callout.bold()).padding(.horizontal,26).padding(.vertical,14)
                                 .background(route.tab == name ? Color.orange.opacity(0.54) : Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:10))
                         }.focused($focus,equals:"nav"+name).buttonStyle(LibraryButtonStyle(compact:true))
                     }
+                    let active = secondaryTabs.contains(route.tab)
+                    Menu {
+                        ForEach(secondaryTabs,id:\.self) { name in
+                            Button {
+                                tab(name)
+                            } label: {
+                                if route.tab == name { Label(name,systemImage:"checkmark") }
+                                else { Text(name) }
+                            }
+                        }
+                    } label: {
+                        Label(active ? route.tab : "更多",systemImage:"ellipsis.circle")
+                            .font(.callout.bold()).padding(.horizontal,26).padding(.vertical,14)
+                            .background(active ? Color.orange.opacity(0.54) : Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:10))
+                    }.focused($focus,equals:"navMenu").buttonStyle(LibraryButtonStyle(compact:true))
                 }.focusSection().padding(.bottom,12)
             }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange).lineLimit(1) }
@@ -257,6 +278,7 @@ struct Gallery: View {
                         }.padding(24).frame(maxWidth:.infinity,alignment:.leading)
                     }
                     .id(route.detail?.path ?? route.tab)
+                    .transition(reduced ? .opacity : .opacity.combined(with:.offset(y:12)))
                     .task(id:restore) {
                         guard let key = route.restore else { return }
                         await Task.yield()
@@ -268,8 +290,8 @@ struct Gallery: View {
                 }
             }
         }.padding(.horizontal,18)
-        .animation(reduced ? nil : .easeInOut(duration:0.22),value:route.detail)
-        .animation(reduced ? nil : .easeInOut(duration:0.2),value:route.tab)
+        .animation(.timingCurve(0.2,0.72,0.25,1,duration:reduced ? 0.12 : 0.26),value:route.detail)
+        .animation(.easeOut(duration:reduced ? 0.12 : 0.20),value:route.tab)
         .task(id:progressAuto && !loading && phase == .active) {
             guard Profiles.primary,progressAuto,!loading,phase == .active else { return }
             while !Task.isCancelled {
@@ -296,9 +318,9 @@ struct Gallery: View {
     @ViewBuilder private var content: some View {
         if route.tab == "更多" {
             if Profiles.primary { Button("扫描可合并的单话",action:scan) }
-            ExtrasHub(items:items) { url,mark in read(url,"nav更多",mark:mark) }
+            ExtrasHub(items:items) { url,mark in read(url,navigationFocus(for:"更多"),mark:mark) }
         } else if route.tab == "在线" {
-            OnlinePanel(reload:{reload += 1}) { read($0,"nav在线") }
+            OnlinePanel(reload:{reload += 1}) { read($0,navigationFocus(for:"在线")) }
         } else if route.tab == "设置" {
             Text("设备与传输").font(.title.bold())
             if !Profiles.primary { Text("切回主档案后可管理设备同步和存储。") }
@@ -393,14 +415,16 @@ struct Gallery: View {
                 Button(listMode ? "显示封面" : "显示列表") { listMode.toggle() }
             }.font(.callout)
             let chapters = route.reverse ? Array(item.trail.chapters.reversed()) : item.trail.chapters
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:32),count:5),spacing:30) {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:32),count:listMode ? 2 : 5),spacing:30) {
                 ForEach(chapters,id:\.self) { url in
                     let key = "chapter"+url.lastPathComponent
                     Button { read(url,key) } label: {
                         VStack(spacing:6) {
-                            if !listMode { Cover(folder:url) }
+                            if !listMode { Cover(folder:url).transition(.opacity) }
                             HStack {
-                                Text(item.labels[url] ?? "").lineLimit(1).minimumScaleFactor(0.67)
+                                Text(item.labels[url] ?? "")
+                                    .lineLimit(listMode ? 2 : 1,reservesSpace:listMode)
+                                    .minimumScaleFactor(listMode ? 1 : 0.67)
                                 Spacer()
                                 if item.trail.records[url]?.completed == true { Image(systemName:"checkmark.circle.fill") }
                                 else if item.fresh.contains(url.lastPathComponent) { Text("新").bold() }
@@ -411,6 +435,8 @@ struct Gallery: View {
                         .contextMenu { actions(url) }
                 }
             }.padding(.vertical,12)
+                .animation(reduced ? nil : .timingCurve(0.22,0.75,0.26,1,duration:0.28),value:listMode)
+                .animation(reduced ? nil : .easeInOut(duration:0.22),value:route.reverse)
         }
     }
     private func row(_ title:String,_ entries:[GalleryEntry]) -> some View {
